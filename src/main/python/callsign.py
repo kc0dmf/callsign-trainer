@@ -2,6 +2,7 @@
 
 import random
 import time
+import wave
 import simpleaudio as sa
 import logging
 
@@ -253,13 +254,33 @@ def randomize_callsign():
     return result
 
 
+def play_audio(filename):
+    try:
+        with wave.open(filename, "rb") as recording:
+            channels, width, rate, frames, _, _ = recording.getparams()
+            data = recording.readframes(frames)
+        # readframes can return fewer frames than the WAV header promised.
+        if not data or len(data) != frames * channels * width:
+            raise wave.Error("Empty or incomplete recording")
+        sa.WaveObject(data, channels, width, rate).play().wait_done()
+    except FileNotFoundError:
+        print(f"Audio file not found: {filename}. Check the recording and run from src/main/python.")
+    except (wave.Error, EOFError):
+        print(f"Invalid or incomplete WAV file: {filename}. Please replace the recording.")
+    except Exception as error:
+        # simpleaudio can also raise platform-specific playback errors.
+        print(f"Could not play {filename}: {error}. Check the file and your audio device.")
+    else:
+        return True
+    return False
+
+
 def playCharacter(theChar, locn):
-    filename = locn + theChar + ".wav"
-    wave_obj = sa.WaveObject.from_wave_file(filename)
-    play_obj = wave_obj.play()
-    play_obj.wait_done()
+    if not play_audio(locn + theChar + ".wav"):
+        return False
     if locn == AUDIO_SLOW:
         playLetterPause()
+    return True
 
 
 def play_callsign(callsign, speed):
@@ -279,7 +300,10 @@ def play_callsign(callsign, speed):
 
     # Now play all characters
     for char_infl in characters_to_play:
-        playCharacter(char_infl, speed)
+        if not playCharacter(char_infl, speed):
+            return False
+    return True
+
 
 def compare(expected, actual):
     return expected == actual
@@ -291,28 +315,37 @@ def playRandomCorrect(locn):
 
 
 def playCorrect(rnd, locn):
-    filename = locn + "correct-" + str(rnd) + ".wav"
-    wave_obj = sa.WaveObject.from_wave_file(filename)
-    play_obj = wave_obj.play()
-    play_obj.wait_done()
-    playLetterPause()
+    if play_audio(locn + "correct-" + str(rnd) + ".wav"):
+        playLetterPause()
 
 
 def play_done(locn):
-    rnd = 5
-    filename = locn + "correct-" + str(rnd) + ".wav"
-    wave_obj = sa.WaveObject.from_wave_file(filename)
-    play_obj = wave_obj.play()
-    play_obj.wait_done()
-    playLetterPause()
+    playCorrect(5, locn)
+
+
+def ask_to_skip():
+    print("The callsign didn't play in full. It won't count toward your score.")
+    while True:
+        choice = input("S) Skip to a new callsign, or press Enter or Q to finish: ").strip().upper()
+        if choice == "S":
+            return GAME_GO
+        if choice in ("", "Q"):
+            return GAME_STOP
 
 
 def get_input(actual_callsign, speed):
     global total_callsigns
     global total_user_guesses
     user_guess = GAME_GUESS
+    guesses_before_callsign = total_user_guesses
 
     while user_guess == GAME_GUESS:
+        if not play_callsign(actual_callsign, speed):
+            finish_up_stats()
+            # Discard any wrong guesses made before a failed replay.
+            total_user_guesses = guesses_before_callsign
+            return ask_to_skip()
+
         prompt = str(total_callsigns) + " Callsign? "
         if total_callsigns < 10:
             prompt = "0" + prompt
@@ -324,7 +357,6 @@ def get_input(actual_callsign, speed):
             user_guess = GAME_GO
         elif user_guess != "" and user_guess != "Q":
             update_stats_incorrect()
-            play_callsign(actual_callsign, speed)
             user_guess = GAME_GUESS
         else:
             # leaving the game
@@ -406,11 +438,10 @@ def run_the_game():
     while results == GAME_GO:
         update_stats_new_callsign()
         actual_callsign = randomize_callsign()
-        play_callsign(actual_callsign, speed)
         results = get_input(actual_callsign, speed)
 
     # finish up the game
-    show_stats(actual_callsign)
+    show_stats("" if results == GAME_STOP else actual_callsign)
 
     return results
 
@@ -487,7 +518,7 @@ def show_stats(last_callsign):
     global stats_shortest_guess_streak_call
     global stats_longest_guess_streak_call
 
-    if total_user_guesses == 0:
+    if total_callsigns == 0:
         # no stats to show
         return
 
@@ -633,4 +664,5 @@ def main():
         results = run_the_game()
     play_done(AUDIO_LOCN_BASE)
 
-main()
+if __name__ == "__main__":
+    main()
